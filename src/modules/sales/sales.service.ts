@@ -138,6 +138,8 @@ export class SalesService {
       }
 
       let itemsDiscount = 0;
+      const productMap = new Map<string, any>();
+      const serviceMap = new Map<string, any>();
 
       // First pass: Verify everything (Stock and existence)
       for (const item of createSaleDto.items) {
@@ -150,6 +152,7 @@ export class SalesService {
             item.productId,
             branchId,
           );
+          productMap.set(item.productId, product);
           if (product.stock < item.quantity) {
             const i18n = I18nContext.current();
             const message = i18n
@@ -165,7 +168,9 @@ export class SalesService {
           }
         } else if (item.type === 'service') {
           if (item.serviceId) {
-            const service = await this.servicesService.findById(item.serviceId);
+            const service =
+              serviceMap.get(item.serviceId) ||
+              (await this.servicesService.findById(item.serviceId));
             if (!service.isActive) {
               throw new BadRequestException(
                 `El servicio ${service.name} no está activo.`,
@@ -206,10 +211,12 @@ export class SalesService {
         const itemDisc = item.discount || 0;
 
         if (item.type === 'product') {
-          const product = await this.inventoryService.findProductById(
-            item.productId!,
-            branchId,
-          );
+          const product =
+            productMap.get(item.productId!) ||
+            (await this.inventoryService.findProductById(
+              item.productId!,
+              branchId,
+            ));
 
           await this.inventoryService.registerMovement(
             {
@@ -246,7 +253,9 @@ export class SalesService {
           let serviceId: any = undefined;
 
           if (item.serviceId) {
-            const service = await this.servicesService.findById(item.serviceId);
+            const service =
+              serviceMap.get(item.serviceId) ||
+              (await this.servicesService.findById(item.serviceId));
             serviceName = serviceName || service.name;
             priceSnapshot =
               item.unitPrice !== undefined ? item.unitPrice : service.basePrice;
@@ -478,6 +487,7 @@ export class SalesService {
       startDate?: string;
       endDate?: string;
       utcOffsetMinutes?: number;
+      limit?: number;
     },
   ): Promise<SaleDocument[]> {
     const query: any = { branch: branchId };
@@ -506,7 +516,33 @@ export class SalesService {
         query.createdAt.$lt = new Date(endUtcMidnight.getTime() + offsetMs);
       }
     }
-    return this.saleModel
+    const limitNum = filters.limit
+      ? Number(filters.limit)
+      : !filters.startDate && !filters.endDate && !filters.customerId
+        ? 100
+        : 0;
+
+    let q = this.saleModel
+      .find(query)
+      .populate([
+        'customer',
+        'seller',
+        'items.product',
+        {
+          path: 'items.serviceId',
+          populate: {
+            path: 'supplies.product',
+            model: 'Product',
+          },
+        },
+      ])
+      .sort({ createdAt: -1 });
+
+    if (limitNum > 0) {
+      q = q.limit(limitNum);
+    }
+    return q.exec();
+    if (false) return this.saleModel
       .find(query)
       .populate([
         'customer',

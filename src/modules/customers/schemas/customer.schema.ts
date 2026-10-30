@@ -29,3 +29,6 @@ export class Customer {
 }
 
 export const CustomerSchema = SchemaFactory.createForClass(Customer);
+
+CustomerSchema.index({ branch: 1, phone: 1 });
+CustomerSchema.index({ branch: 1, email: 1 });

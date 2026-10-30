@@ -41,3 +41,6 @@ export class Vehicle {
 }
 
 export const VehicleSchema = SchemaFactory.createForClass(Vehicle);
+
+VehicleSchema.index({ customer: 1, branch: 1 });
+VehicleSchema.index({ branch: 1, brand: 1, model: 1 });

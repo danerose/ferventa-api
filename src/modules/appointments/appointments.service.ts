@@ -23,6 +23,7 @@ import { VehiclesService } from '../vehicles/vehicles.service';
 import { MaintenanceService } from '../maintenance/maintenance.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { WhatsAppService } from './whatsapp.service';
+import { BranchesService } from '../branches/branches.service';
 import { I18nContext } from 'nestjs-i18n';
 import { buildFuzzyRegex } from '../../common/utils/search.util';
 
@@ -38,6 +39,8 @@ export class AppointmentsService {
     private readonly customersService: CustomersService,
     private readonly vehiclesService: VehiclesService,
     private readonly whatsAppService: WhatsAppService,
+    @Inject(forwardRef(() => BranchesService))
+    private readonly branchesService: BranchesService,
     @Inject(forwardRef(() => MaintenanceService))
     private readonly maintenanceService: MaintenanceService,
     private readonly auditLogsService: AuditLogsService,
@@ -100,6 +103,24 @@ export class AppointmentsService {
       await this.scheduleModel.insertMany(defaultSchedules);
       console.log(`Seeded default workshop schedules for branch ${branchId}.`);
     }
+  }
+
+  async resolveBranchId(incomingBranchId?: string): Promise<string> {
+    const isInvalid =
+      !incomingBranchId ||
+      incomingBranchId === '000000000000000000000000' ||
+      !Types.ObjectId.isValid(incomingBranchId);
+    if (!isInvalid) return incomingBranchId!;
+
+    try {
+      const branches = await this.branchesService.findAll(true);
+      if (branches && branches.length > 0) {
+        return ((branches[0] as any)._id || (branches[0] as any).id).toString();
+      }
+    } catch {
+      // Fallback
+    }
+    return incomingBranchId || '';
   }
 
   async validateBookingTime(
@@ -169,7 +190,13 @@ export class AppointmentsService {
 
     // 2. Check working day of week
     const dayOfWeek = scheduledAt.getUTCDay();
-    const schedule = await this.scheduleModel
+    let scheduleFound = await this.scheduleModel.findOne({ dayOfWeek, branch: branchId }).exec();
+    if (!scheduleFound) {
+      await this.createDefaultScheduleForBranch(branchId);
+      scheduleFound = await this.scheduleModel.findOne({ dayOfWeek, branch: branchId }).exec();
+    }
+    const schedule = scheduleFound;
+    if (false) await this.scheduleModel
       .findOne({ dayOfWeek, branch: branchId })
       .exec();
     if (!schedule || !schedule.isWorking) {
@@ -260,38 +287,22 @@ export class AppointmentsService {
 
     let customerId = createAppointmentDto.customerId;
     const phone = (createAppointmentDto.customerPhone || '').trim();
+    const cleanEmail = (createAppointmentDto.customerEmail || '').toLowerCase().trim();
+    const email = cleanEmail || undefined;
 
     let customer: any = null;
     if (customerId) {
       customer = await this.customersService.findById(customerId, branchId);
     } else {
-      // 1. Try finding customer by phone
-      if (phone) {
-        try {
-          customer = await this.customersService.findByPhone(phone, branchId);
-          customerId = customer._id.toString();
-        } catch (e) {
-          customer = null;
-        }
-      }
-
-      // 2. Try finding customer by email if not found yet
-      if (!customer && createAppointmentDto.customerEmail) {
-        const email = createAppointmentDto.customerEmail.toLowerCase().trim();
-        const found = await this.customersService.findAll(branchId);
-        customer = found.find((c: any) => c.email === email) || null;
-        if (customer) {
-          customerId = customer._id.toString();
-        }
-      }
-
-      // 3. Create customer if still not found
-      if (!customer) {
+      customer = await this.customersService.findByPhoneOrEmail(phone, email, branchId);
+      if (customer) {
+        customerId = customer._id.toString();
+      } else {
         try {
           customer = await this.customersService.create(
             {
               name: createAppointmentDto.customerName,
-              email: createAppointmentDto.customerEmail,
+              email: email,
               phone: phone,
               whatsappId: createAppointmentDto.whatsappId,
             },
@@ -299,32 +310,16 @@ export class AppointmentsService {
           );
           customerId = customer._id.toString();
         } catch (e) {
-          // If creation fails due to duplicate or phone registered, gracefully locate existing customer
-          try {
-            customer = await this.customersService.findByPhone(phone);
+          customer = await this.customersService.findByPhoneOrEmail(phone, email, branchId);
+          if (customer) {
             customerId = customer._id.toString();
-          } catch {
-            const allCustomers = await this.customersService.findAll(branchId);
-            customer =
-              allCustomers.find(
-                (c: any) =>
-                  c.phone === phone ||
-                  (createAppointmentDto.customerEmail &&
-                    c.email ===
-                      createAppointmentDto.customerEmail.toLowerCase().trim()),
-              ) || null;
-
-            if (customer) {
-              customerId = customer._id.toString();
-            } else {
-              throw e;
-            }
+          } else {
+            throw e;
           }
         }
       }
     }
-
-    // Resolve vehicle
+// Resolve vehicle
     const incomingVehicleId =
       createAppointmentDto.vehicleId ||
       createAppointmentDto.vehicle?.id ||
@@ -436,7 +431,7 @@ export class AppointmentsService {
       // We do not throw to avoid crashing the appointment creation if maintenance DB logic fails
     }
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'CREATE_APPOINTMENT',
       module: 'appointments',
       description: `Cita registrada para ${createAppointmentDto.customerName} - ${createAppointmentDto.serviceRequested}`,
@@ -633,7 +628,7 @@ export class AppointmentsService {
       await this.maintenanceService.handleAppointmentCancelled(id, branchId);
     }
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'UPDATE_APPOINTMENT',
       module: 'appointments',
       description: `Cita actualizada #${id}${updateAppointmentDto.status ? ` (Estado: ${updateAppointmentDto.status})` : ''}`,
@@ -667,7 +662,7 @@ export class AppointmentsService {
     const saved = await appointment.save();
     await this.maintenanceService.handleAppointmentCancelled(id, branchId);
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'CANCEL_APPOINTMENT',
       module: 'appointments',
       description: `Cita cancelada${notes ? `. Notas: ${notes}` : ''}`,
@@ -696,7 +691,7 @@ export class AppointmentsService {
     }
     await this.maintenanceService.handleAppointmentCancelled(id, branchId);
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'DELETE_APPOINTMENT',
       module: 'appointments',
       description: `Cita eliminada #${id}`,
@@ -931,7 +926,7 @@ export class AppointmentsService {
     // Enviar mensaje de WhatsApp
     await this.whatsAppService.sendMessage(appointment.customerPhone, message);
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'APPROVE_APPOINTMENT',
       module: 'appointments',
       description: `Cita aprobada #${id}`,
@@ -958,7 +953,7 @@ export class AppointmentsService {
     // Enviar mensaje de WhatsApp
     await this.whatsAppService.sendMessage(appointment.customerPhone, message);
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'REJECT_APPOINTMENT',
       module: 'appointments',
       description: `Cita rechazada. Razón: ${message}`,
@@ -995,7 +990,7 @@ export class AppointmentsService {
     // Enviar mensaje de WhatsApp
     await this.whatsAppService.sendMessage(appointment.customerPhone, message);
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'RESCHEDULE_APPOINTMENT',
       module: 'appointments',
       description: `Cita reagendada #${id} para ${newScheduledAt.toISOString()}`,
@@ -1081,7 +1076,7 @@ export class AppointmentsService {
       }
     }
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'CHECK_IN_APPOINTMENT',
       module: 'appointments',
       description: `Check-in de vehículo realizado para la cita #${id}`,
@@ -1121,7 +1116,7 @@ export class AppointmentsService {
     // Eliminar cualquier orden en 'awaiting_appointment' vinculada
     await this.maintenanceService.handleAppointmentCancelled(id, branchId);
 
-    await this.auditLogsService.logAction({
+    this.auditLogsService.logAction({
       action: 'NO_SHOW_APPOINTMENT',
       module: 'appointments',
       description: `Cita #${id} marcada como no asistió (no_show)`,

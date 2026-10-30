@@ -45,11 +45,12 @@ export class AppointmentsController {
     summary: 'Agendar una cita desde el portal público (Cliente)',
   })
   @ApiResponse({ status: 201, description: 'Cita agendada correctamente.' })
-  publicCreate(
+  async publicCreate(
     @Headers('x-branch-id') headerBranchId: string,
     @Body() createAppointmentDto: CreateAppointmentDto,
   ) {
-    const branchId = headerBranchId || createAppointmentDto.branchId;
+    const rawBranchId = headerBranchId || createAppointmentDto.branchId;
+    const branchId = await this.appointmentsService.resolveBranchId(rawBranchId);
     if (!branchId) throw new BadRequestException('Falta x-branch-id o branchId en el cuerpo de la petición');
     return this.appointmentsService.create(createAppointmentDto, branchId);
   }
@@ -69,12 +70,13 @@ export class AppointmentsController {
     required: false,
     description: 'ID de la sucursal (opcional si se envía en header)',
   })
-  publicQueryStatus(
+  async publicQueryStatus(
     @Headers('x-branch-id') headerBranchId: string,
     @Query('q') queryStr: string,
     @Query('branchId') queryBranchId?: string,
   ) {
-    const branchId = headerBranchId || queryBranchId;
+    const rawBranchId = headerBranchId || queryBranchId;
+    const branchId = await this.appointmentsService.resolveBranchId(rawBranchId);
     if (!branchId) throw new BadRequestException('Falta x-branch-id o query param branchId');
     return this.appointmentsService.queryStatus(queryStr, branchId);
   }
@@ -89,11 +91,12 @@ export class AppointmentsController {
     required: false,
     description: 'ID de la sucursal (opcional si se envía en header)',
   })
-  getSchedule(
+  async getSchedule(
     @Headers('x-branch-id') headerBranchId: string,
     @Query('branchId') queryBranchId?: string,
   ) {
-    const branchId = headerBranchId || queryBranchId;
+    const rawBranchId = headerBranchId || queryBranchId;
+    const branchId = await this.appointmentsService.resolveBranchId(rawBranchId);
     if (!branchId) throw new BadRequestException('Falta x-branch-id o query param branchId');
     return this.appointmentsService.getSchedule(branchId);
   }
@@ -125,11 +128,12 @@ export class AppointmentsController {
     required: false,
     description: 'ID de la sucursal (opcional si se envía en header)',
   })
-  getHolidays(
+  async getHolidays(
     @Headers('x-branch-id') headerBranchId: string,
     @Query('branchId') queryBranchId?: string,
   ) {
-    const branchId = headerBranchId || queryBranchId;
+    const rawBranchId = headerBranchId || queryBranchId;
+    const branchId = await this.appointmentsService.resolveBranchId(rawBranchId);
     if (!branchId) throw new BadRequestException('Falta x-branch-id o query param branchId');
     return this.appointmentsService.getHolidays(branchId);
   }
@@ -173,13 +177,14 @@ export class AppointmentsController {
     required: false,
     description: 'ID de la sucursal (opcional si se envía en header)',
   })
-  getOccupiedSlots(
+  async getOccupiedSlots(
     @Headers('x-branch-id') headerBranchId: string,
     @Query('startDate') startDate: string,
     @Query('endDate') endDate: string,
     @Query('branchId') queryBranchId?: string,
   ) {
-    const branchId = headerBranchId || queryBranchId;
+    const rawBranchId = headerBranchId || queryBranchId;
+    const branchId = await this.appointmentsService.resolveBranchId(rawBranchId);
     if (!branchId) throw new BadRequestException('Falta x-branch-id o query param branchId');
     if (!startDate || !endDate) {
       const i18n = I18nContext.current();

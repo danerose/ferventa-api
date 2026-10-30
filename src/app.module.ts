@@ -37,6 +37,11 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
         uri: configService.get<string>('MONGO_URI'),
+        maxPoolSize: 10,
+        minPoolSize: 2,
+        serverSelectionTimeoutMS: 8000,
+        socketTimeoutMS: 45000,
+        heartbeatFrequencyMS: 10000,
       }),
       inject: [ConfigService],
     }),

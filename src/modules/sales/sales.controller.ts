@@ -123,6 +123,7 @@ export class SalesController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('utcOffsetMinutes') utcOffsetMinutes?: string,
+    @Query('limit') limit?: string,
   ) {
     let isCancelledBool: boolean | undefined = undefined;
     if (isCancelled === 'true') {
@@ -143,6 +144,7 @@ export class SalesController {
       startDate,
       endDate,
       utcOffsetMinutes: offsetMinutes,
+      limit: limit ? parseInt(limit, 10) : undefined,
     });
   }
 

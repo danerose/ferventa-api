@@ -15,6 +15,7 @@ import { CustomersModule } from '../customers/customers.module';
 import { VehiclesModule } from '../vehicles/vehicles.module';
 import { WhatsAppService } from './whatsapp.service';
 import { MaintenanceModule } from '../maintenance/maintenance.module';
+import { BranchesModule } from '../branches/branches.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { MaintenanceModule } from '../maintenance/maintenance.module';
     CustomersModule,
     VehiclesModule,
     forwardRef(() => MaintenanceModule),
+    forwardRef(() => BranchesModule),
   ],
   controllers: [AppointmentsController],
   providers: [AppointmentsService, WhatsAppService],

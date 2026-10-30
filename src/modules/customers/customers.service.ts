@@ -142,6 +142,36 @@ export class CustomersService {
     return customer;
   }
 
+  async findByPhoneOrEmail(
+    phone?: string,
+    email?: string,
+    branchId?: string,
+  ): Promise<CustomerDocument | null> {
+    const conditions: any[] = [];
+    if (phone) {
+      const raw = phone.trim();
+      const cleanDigits = raw.replace(/\D/g, '');
+      const last10 = cleanDigits.slice(-10);
+      conditions.push({ phone: raw });
+      if (cleanDigits && cleanDigits !== raw) conditions.push({ phone: cleanDigits });
+      if (last10 && last10 !== raw && last10 !== cleanDigits) conditions.push({ phone: last10 });
+    }
+    if (email) {
+      const cleanEmail = email.toLowerCase().trim();
+      if (cleanEmail) conditions.push({ email: cleanEmail });
+    }
+    if (conditions.length === 0) return null;
+
+    const query: any = { $or: conditions };
+    if (branchId) {
+      const customer = await this.customerModel
+        .findOne({ ...query, branch: branchId })
+        .exec();
+      if (customer) return customer;
+    }
+    return this.customerModel.findOne(query).exec();
+  }
+
   async update(
     id: string,
     branchId: string,

@@ -89,3 +89,8 @@ export class Appointment {
 }
 
 export const AppointmentSchema = SchemaFactory.createForClass(Appointment);
+
+AppointmentSchema.index({ branch: 1, scheduledAt: 1, status: 1 });
+AppointmentSchema.index({ branch: 1, status: 1, scheduledAt: 1 });
+AppointmentSchema.index({ branch: 1, customer: 1 });
+AppointmentSchema.index({ customerPhone: 1, branch: 1 });

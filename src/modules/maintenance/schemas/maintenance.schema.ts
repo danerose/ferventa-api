@@ -241,3 +241,6 @@ export class Maintenance {
 }
 
 export const MaintenanceSchema = SchemaFactory.createForClass(Maintenance);
+
+MaintenanceSchema.index({ branch: 1, status: 1, receptionDate: -1 });
+MaintenanceSchema.index({ branch: 1, customer: 1 });
