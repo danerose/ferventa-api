@@ -16,6 +16,7 @@ import {
 import { CreateMaintenanceDto } from './dto/create-maintenance.dto';
 import { UpdateMaintenanceDto } from './dto/update-maintenance.dto';
 import { AddItemUsedDto } from './dto/add-item-used.dto';
+import { UpdateItemUsedDto } from './dto/update-item-used.dto';
 import { CustomersService } from '../customers/customers.service';
 import { VehiclesService } from '../vehicles/vehicles.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -44,6 +45,19 @@ export interface MaintenanceFilters {
 
 @Injectable()
 export class MaintenanceService {
+  private readonly defaultPopulate = [
+    'customer',
+    'vehicle',
+    'createdBy',
+    'appointment',
+    'itemsUsed.product',
+    'itemsUsed.addedBy',
+    'statusHistory.changedBy',
+    'diagnosticNotes.createdBy',
+    'notificationHistory.sentBy',
+    'sale',
+  ];
+
   constructor(
     @InjectModel(Maintenance.name)
     private maintenanceModel: Model<MaintenanceDocument>,
@@ -426,17 +440,7 @@ export class MaintenanceService {
 
     const orders = await this.maintenanceModel
       .find(query)
-      .populate([
-        'customer',
-        'vehicle',
-        'createdBy',
-        'appointment',
-        'itemsUsed.product',
-        'statusHistory.changedBy',
-        'diagnosticNotes.createdBy',
-        'notificationHistory.sentBy',
-        'sale',
-      ])
+      .populate(this.defaultPopulate)
       .sort({ createdAt: -1 })
       .exec();
 
@@ -464,17 +468,7 @@ export class MaintenanceService {
     }
     const order = await this.maintenanceModel
       .findOne({ _id: id, branch: branchId })
-      .populate([
-        'customer',
-        'vehicle',
-        'createdBy',
-        'appointment',
-        'itemsUsed.product',
-        'statusHistory.changedBy',
-        'diagnosticNotes.createdBy',
-        'notificationHistory.sentBy',
-        'sale',
-      ])
+      .populate(this.defaultPopulate)
       .exec();
     if (!order) {
       const i18n = I18nContext.current();
@@ -591,16 +585,7 @@ export class MaintenanceService {
     }
 
     const saved = await order.save();
-    return saved.populate([
-      'customer',
-      'vehicle',
-      'createdBy',
-      'appointment',
-      'itemsUsed.product',
-      'statusHistory.changedBy',
-      'diagnosticNotes.createdBy',
-      'sale',
-    ]);
+    return saved.populate(this.defaultPopulate);
   }
 
   /**
@@ -692,16 +677,7 @@ export class MaintenanceService {
     order.markModified('diagnosticNotes');
 
     const saved = await order.save();
-    return saved.populate([
-      'customer',
-      'vehicle',
-      'createdBy',
-      'appointment',
-      'itemsUsed.product',
-      'statusHistory.changedBy',
-      'diagnosticNotes.createdBy',
-      'sale',
-    ]);
+    return saved.populate(this.defaultPopulate);
   }
 
   /**
@@ -755,17 +731,7 @@ export class MaintenanceService {
       metadata: { notes },
     });
 
-    return saved.populate([
-      'customer',
-      'vehicle',
-      'createdBy',
-      'appointment',
-      'itemsUsed.product',
-      'statusHistory.changedBy',
-      'diagnosticNotes.createdBy',
-      'notificationHistory.sentBy',
-      'sale',
-    ]);
+    return saved.populate(this.defaultPopulate);
   }
 
   /**
@@ -872,6 +838,13 @@ export class MaintenanceService {
     return maintenance.save();
   }
 
+  private getItemProductId(item: any): string {
+    if (!item?.product) return '';
+    return typeof item.product === 'object'
+      ? (item.product._id || item.product.id || '').toString()
+      : item.product.toString();
+  }
+
   async addItemUsed(
     id: string,
     branchId: string,
@@ -889,45 +862,158 @@ export class MaintenanceService {
       );
     }
 
-    // Find product to check stock & prices
+    // Verify product exists and capture price/SKU snapshots (stock is deducted later upon POS sale checkout)
     const product = await this.inventoryService.findProductById(
       addItemUsedDto.productId,
       branchId,
     );
 
-    // Register stock movement (which deducts the stock and throws stock errors if insufficient)
-    await this.inventoryService.registerMovement(
-      {
-        productId: addItemUsedDto.productId,
-        type: 'out',
-        quantity: addItemUsedDto.quantity,
-        reason: `Consumo en orden de mantenimiento #${order._id}`,
-      },
-      userId,
-      branchId,
+    const targetProductId = (product._id || product.id).toString();
+    const now = new Date();
+    if (!order.itemsUsed) {
+      order.itemsUsed = [];
+    }
+    const existingItem = order.itemsUsed.find(
+      (item) => this.getItemProductId(item) === targetProductId,
     );
 
-    // Add product to maintenance items used (with snapshot prices)
-    order.itemsUsed.push({
-      product: product._id as any,
-      sku: product.sku,
-      name: product.name,
-      quantity: addItemUsedDto.quantity,
-      costPriceSnapshot: product.costPrice,
-      sellingPriceSnapshot: product.sellingPrice,
+    if (existingItem) {
+      existingItem.quantity += addItemUsedDto.quantity;
+      existingItem.costPriceSnapshot = product.costPrice;
+      existingItem.sellingPriceSnapshot = product.sellingPrice;
+      existingItem.addedBy = userId as any;
+      existingItem.addedAt = now;
+    } else {
+      order.itemsUsed.push({
+        product: product._id as any,
+        sku: product.sku,
+        name: product.name,
+        quantity: addItemUsedDto.quantity,
+        costPriceSnapshot: product.costPrice,
+        sellingPriceSnapshot: product.sellingPrice,
+        addedBy: userId as any,
+        addedAt: now,
+      });
+    }
+
+    order.markModified('itemsUsed');
+    const saved = await order.save();
+
+    await this.auditLogsService.logAction({
+      action: 'ADD_MAINTENANCE_ITEM',
+      module: 'maintenance',
+      description: `Insumo registrado en mantenimiento: ${addItemUsedDto.quantity}x ${product.name} (SKU: ${product.sku})`,
+      branchId,
+      performedBy: userId,
+      entityId: (order._id as any).toString(),
+      entityType: 'Maintenance',
+      metadata: {
+        productId: targetProductId,
+        sku: product.sku,
+        name: product.name,
+        quantity: addItemUsedDto.quantity,
+      },
     });
 
+    return this.findById((saved._id as any).toString(), branchId);
+  }
+
+  async updateItemUsedQuantity(
+    id: string,
+    branchId: string,
+    productId: string,
+    dto: UpdateItemUsedDto,
+    userId: string,
+  ): Promise<MaintenanceDocument> {
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new BadRequestException('ID de producto inválido');
+    }
+    const order = await this.findById(id, branchId);
+
+    if (order.status === 'delivered') {
+      const i18n = I18nContext.current();
+      throw new BadRequestException(
+        i18n
+          ? i18n.t('common.errors.maintenanceAlreadyDelivered')
+          : 'No se pueden modificar productos de una orden que ya fue entregada',
+      );
+    }
+
+    const item = (order.itemsUsed || []).find(
+      (entry) => this.getItemProductId(entry) === productId,
+    );
+    if (!item) {
+      throw new NotFoundException(
+        'Insumo no encontrado en esta orden de mantenimiento',
+      );
+    }
+
+    item.quantity = dto.quantity;
+    order.markModified('itemsUsed');
     const saved = await order.save();
-    return saved.populate([
-      'customer',
-      'vehicle',
-      'createdBy',
-      'appointment',
-      'itemsUsed.product',
-      'statusHistory.changedBy',
-      'diagnosticNotes.createdBy',
-      'sale',
-    ]);
+
+    await this.auditLogsService.logAction({
+      action: 'UPDATE_MAINTENANCE_ITEM',
+      module: 'maintenance',
+      description: `Cantidad actualizada para ${item.name} a ${dto.quantity}`,
+      branchId,
+      performedBy: userId,
+      entityId: (order._id as any).toString(),
+      entityType: 'Maintenance',
+      metadata: { productId, quantity: dto.quantity },
+    });
+
+    return this.findById((saved._id as any).toString(), branchId);
+  }
+
+  async removeItemUsed(
+    id: string,
+    branchId: string,
+    productId: string,
+    userId: string,
+  ): Promise<MaintenanceDocument> {
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new BadRequestException('ID de producto inválido');
+    }
+    const order = await this.findById(id, branchId);
+
+    if (order.status === 'delivered') {
+      const i18n = I18nContext.current();
+      throw new BadRequestException(
+        i18n
+          ? i18n.t('common.errors.maintenanceAlreadyDelivered')
+          : 'No se pueden eliminar productos de una orden que ya fue entregada',
+      );
+    }
+
+    if (!order.itemsUsed) {
+      order.itemsUsed = [];
+    }
+    const targetIndex = order.itemsUsed.findIndex(
+      (entry) => this.getItemProductId(entry) === productId,
+    );
+    if (targetIndex === -1) {
+      throw new NotFoundException(
+        'Insumo no encontrado en esta orden de mantenimiento',
+      );
+    }
+
+    const [removed] = order.itemsUsed.splice(targetIndex, 1);
+    order.markModified('itemsUsed');
+    const saved = await order.save();
+
+    await this.auditLogsService.logAction({
+      action: 'REMOVE_MAINTENANCE_ITEM',
+      module: 'maintenance',
+      description: `Insumo eliminado de mantenimiento: ${removed.quantity}x ${removed.name}`,
+      branchId,
+      performedBy: userId,
+      entityId: (order._id as any).toString(),
+      entityType: 'Maintenance',
+      metadata: { productId, name: removed.name, quantity: removed.quantity },
+    });
+
+    return this.findById((saved._id as any).toString(), branchId);
   }
 
   async addEvidencePhotos(
@@ -960,16 +1046,7 @@ export class MaintenanceService {
     order.markModified('evidencePhotos');
 
     const saved = await order.save();
-    return saved.populate([
-      'customer',
-      'vehicle',
-      'createdBy',
-      'appointment',
-      'itemsUsed.product',
-      'statusHistory.changedBy',
-      'diagnosticNotes.createdBy',
-      'sale',
-    ]);
+    return saved.populate(this.defaultPopulate);
   }
 
   async findClientView(

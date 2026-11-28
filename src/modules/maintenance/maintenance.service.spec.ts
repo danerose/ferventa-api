@@ -108,3 +108,150 @@ describe('MaintenanceService - findAll', () => {
     expect(query.$or[0].deliveredAt.$gte).toBeInstanceOf(Date);
   });
 });
+
+describe('MaintenanceService - itemsUsed (non-deducting supplies)', () => {
+  let service: MaintenanceService;
+  let mockMaintenanceModel: any;
+  let mockInventoryService: any;
+
+  const validOrderId = '507f1f77bcf86cd799439011';
+  const validProductId = '507f1f77bcf86cd799439022';
+  const branchId = 'branch-123';
+  const userId = '507f1f77bcf86cd799439033';
+
+  beforeEach(async () => {
+    const orderDoc: any = {
+      _id: validOrderId,
+      branch: branchId,
+      status: 'in_progress',
+      itemsUsed: [],
+      markModified: jest.fn(),
+      save: jest.fn().mockImplementation(async () => orderDoc),
+    };
+
+    mockMaintenanceModel = {
+      findOne: jest.fn().mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(orderDoc),
+        }),
+      }),
+    };
+
+    mockInventoryService = {
+      findProductById: jest.fn().mockResolvedValue({
+        _id: validProductId,
+        sku: 'ACE-10W40',
+        name: 'Aceite Sintético 10W40',
+        costPrice: 120,
+        sellingPrice: 250,
+        stock: 15,
+      }),
+      registerMovement: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        MaintenanceService,
+        {
+          provide: getModelToken(Maintenance.name),
+          useValue: mockMaintenanceModel,
+        },
+        {
+          provide: getModelToken(Appointment.name),
+          useValue: {},
+        },
+        {
+          provide: VehiclesService,
+          useValue: {},
+        },
+        {
+          provide: CustomersService,
+          useValue: {},
+        },
+        {
+          provide: InventoryService,
+          useValue: mockInventoryService,
+        },
+        {
+          provide: SalesService,
+          useValue: {},
+        },
+        {
+          provide: AuditLogsService,
+          useValue: { logAction: jest.fn().mockResolvedValue(undefined) },
+        },
+      ],
+    }).compile();
+
+    service = module.get<MaintenanceService>(MaintenanceService);
+  });
+
+  it('addItemUsed adds product snapshot without deducting inventory stock', async () => {
+    const result = await service.addItemUsed(
+      validOrderId,
+      branchId,
+      { productId: validProductId, quantity: 2 },
+      userId,
+    );
+
+    expect(mockInventoryService.findProductById).toHaveBeenCalledWith(
+      validProductId,
+      branchId,
+    );
+    expect(mockInventoryService.registerMovement).not.toHaveBeenCalled();
+    expect(result.itemsUsed).toHaveLength(1);
+    expect(result.itemsUsed[0]).toMatchObject({
+      sku: 'ACE-10W40',
+      name: 'Aceite Sintético 10W40',
+      quantity: 2,
+      costPriceSnapshot: 120,
+      sellingPriceSnapshot: 250,
+    });
+  });
+
+  it('addItemUsed increments quantity when the same product is added again', async () => {
+    await service.addItemUsed(
+      validOrderId,
+      branchId,
+      { productId: validProductId, quantity: 1 },
+      userId,
+    );
+    const result = await service.addItemUsed(
+      validOrderId,
+      branchId,
+      { productId: validProductId, quantity: 3 },
+      userId,
+    );
+
+    expect(mockInventoryService.registerMovement).not.toHaveBeenCalled();
+    expect(result.itemsUsed).toHaveLength(1);
+    expect(result.itemsUsed[0].quantity).toBe(4);
+  });
+
+  it('updateItemUsedQuantity and removeItemUsed modify itemsUsed without touching stock', async () => {
+    await service.addItemUsed(
+      validOrderId,
+      branchId,
+      { productId: validProductId, quantity: 2 },
+      userId,
+    );
+
+    const updated = await service.updateItemUsedQuantity(
+      validOrderId,
+      branchId,
+      validProductId,
+      { quantity: 5 },
+      userId,
+    );
+    expect(updated.itemsUsed[0].quantity).toBe(5);
+
+    const afterRemove = await service.removeItemUsed(
+      validOrderId,
+      branchId,
+      validProductId,
+      userId,
+    );
+    expect(afterRemove.itemsUsed).toHaveLength(0);
+    expect(mockInventoryService.registerMovement).not.toHaveBeenCalled();
+  });
+});

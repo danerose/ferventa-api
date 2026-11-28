@@ -29,6 +29,17 @@ export class ProductUsed {
 
   @Prop({ required: true, type: Number })
   sellingPriceSnapshot: number;
+
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: false,
+    default: null,
+  })
+  addedBy?: User | null;
+
+  @Prop({ type: Date, default: Date.now })
+  addedAt?: Date;
 }
 
 @Schema({ _id: false })

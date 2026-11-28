@@ -2475,7 +2475,7 @@ Base URL: `/api`
 ---
 
 ### [POST] /maintenance/{id}/items
-**Summary**: Registrar refacción/insumo usado (Descuenta stock automáticamente)
+**Summary**: Registrar refacción/insumo usado en la orden (No descuenta stock; el descuento ocurre al cobrar el ticket en POS)
 
 **Parameters**:
 - `id` (path):  (Required)
@@ -2490,6 +2490,51 @@ Base URL: `/api`
 
 **Responses**:
 - `201`: 
+  ```json
+  {
+    "success": true,
+    "data": null,
+    "message": "Success"
+  }
+  ```
+
+---
+
+### [PATCH] /maintenance/{id}/items/{productId}
+**Summary**: Actualizar cantidad de una refacción/insumo registrado en la orden (No afecta stock)
+
+**Parameters**:
+- `id` (path):  (Required)
+- `productId` (path):  (Required)
+
+**Request Body**:
+```json
+{
+  "quantity": 1
+}
+```
+
+**Responses**:
+- `200`: 
+  ```json
+  {
+    "success": true,
+    "data": null,
+    "message": "Success"
+  }
+  ```
+
+---
+
+### [DELETE] /maintenance/{id}/items/{productId}
+**Summary**: Eliminar una refacción/insumo registrado en la orden (No afecta stock)
+
+**Parameters**:
+- `id` (path):  (Required)
+- `productId` (path):  (Required)
+
+**Responses**:
+- `200`: 
   ```json
   {
     "success": true,

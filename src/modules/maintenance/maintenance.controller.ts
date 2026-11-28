@@ -30,6 +30,7 @@ import { CreateDirectReceptionDto } from './dto/create-direct-reception.dto';
 import { CreateMaintenanceDto } from './dto/create-maintenance.dto';
 import { UpdateMaintenanceDto } from './dto/update-maintenance.dto';
 import { AddItemUsedDto } from './dto/add-item-used.dto';
+import { UpdateItemUsedDto } from './dto/update-item-used.dto';
 import { UploadEvidenceDto } from './dto/upload-evidence.dto';
 import { AddDiagnosticNoteDto } from './dto/add-diagnostic-note.dto';
 import { LinkSaleDto } from './dto/link-sale.dto';
@@ -256,7 +257,7 @@ export class MaintenanceController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Registrar refacción/insumo usado (Descuenta stock automáticamente)',
+      'Registrar refacción/insumo usado en la orden (No descuenta stock; el descuento ocurre al cobrar el ticket en POS)',
   })
   addItemUsed(
     @BranchId() branchId: string,
@@ -268,6 +269,52 @@ export class MaintenanceController {
       id,
       branchId,
       addItemUsedDto,
+      userId,
+    );
+  }
+
+  @Patch(':id/items/:productId')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchGuard)
+  @Roles('admin', 'seller', 'warehouse', 'mechanic')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Actualizar cantidad de una refacción/insumo registrado en la orden (No afecta stock)',
+  })
+  updateItemUsedQuantity(
+    @BranchId() branchId: string,
+    @Param('id') id: string,
+    @Param('productId') productId: string,
+    @Body() dto: UpdateItemUsedDto,
+    @CurrentUser('_id') userId: string,
+  ) {
+    return this.maintenanceService.updateItemUsedQuantity(
+      id,
+      branchId,
+      productId,
+      dto,
+      userId,
+    );
+  }
+
+  @Delete(':id/items/:productId')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchGuard)
+  @Roles('admin', 'seller', 'warehouse', 'mechanic')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Eliminar una refacción/insumo registrado en la orden (No afecta stock)',
+  })
+  removeItemUsed(
+    @BranchId() branchId: string,
+    @Param('id') id: string,
+    @Param('productId') productId: string,
+    @CurrentUser('_id') userId: string,
+  ) {
+    return this.maintenanceService.removeItemUsed(
+      id,
+      branchId,
+      productId,
       userId,
     );
   }
